@@ -1,15 +1,34 @@
+# `make db-up` starts only PostgreSQL, for running the server with `make run`.
+# `docker compose up --build` also builds and starts the API in a container.
 services:
-  psql_bp:
-    image: postgres:latest
+  db:
+    image: postgres:18
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${BLUEPRINT_DB_DATABASE}
-      POSTGRES_USER: ${BLUEPRINT_DB_USERNAME}
-      POSTGRES_PASSWORD: ${BLUEPRINT_DB_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-moneymind}
+      POSTGRES_USER: ${POSTGRES_USER:-moneymind}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-moneymind}
     ports:
-      - "${BLUEPRINT_DB_PORT}:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
-      - psql_volume_bp:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PORT: 8080
+      API_TOKEN: ${API_TOKEN}
+      DATABASE_URL: postgres://${POSTGRES_USER:-moneymind}:${POSTGRES_PASSWORD:-moneymind}@db:5432/${POSTGRES_DB:-moneymind}?sslmode=disable
+    ports:
+      - "8080:8080"
 
 volumes:
-  psql_volume_bp:
+  pgdata:

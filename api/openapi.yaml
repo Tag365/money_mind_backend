@@ -1,0 +1,193 @@
+# The contract between this server and the app (issue #1).
+# Keep it in step with the handlers: when you add an endpoint, add it here.
+# View it at https://editor.swagger.io (paste the file) or with any OpenAPI viewer.
+openapi: 3.1.0
+info:
+  title: MoneyMind API
+  version: 0.1.0
+servers:
+  - url: http://localhost:8080
+security:
+  - bearer: []
+
+paths:
+  /health:
+    get:
+      summary: Is the server and its database up?
+      security: []
+      responses:
+        "200": { description: Up }
+        "503": { description: Database unreachable }
+
+  /v1/accounts:
+    get:
+      summary: List accounts, open ones first
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Account" } }
+    post:
+      summary: Create an account (and its opening balance statement)
+      description: Idempotent by `id`. A retry returns 200 with the existing account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountCreate" }
+      responses:
+        "201": { $ref: "#/components/responses/Account" }
+        "200": { $ref: "#/components/responses/Account" }
+        "400": { $ref: "#/components/responses/Error" }
+
+  /v1/accounts/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get:
+      summary: Get one account
+      responses:
+        "200": { $ref: "#/components/responses/Account" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Rename, set closing day, or close an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountUpdate" }
+      responses:
+        "200": { $ref: "#/components/responses/Account" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/statements:
+    get:
+      summary: List statements, newest first
+      parameters:
+        - { name: account_id, in: query, schema: { type: string, format: uuid } }
+        - { name: from, in: query, description: "payment_date >= from (RFC 3339)", schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: "payment_date < to (RFC 3339)", schema: { type: string, format: date-time } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/Statement" } }
+    post:
+      summary: Create a statement and update the account balance
+      description: Idempotent by `id`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatementInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Statement" }
+        "200": { $ref: "#/components/responses/Statement" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+
+  /v1/statements/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get:
+      summary: Get one statement
+      responses:
+        "200": { $ref: "#/components/responses/Statement" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Edit or move a statement; balances follow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/StatementInput" }
+      responses:
+        "200": { $ref: "#/components/responses/Statement" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete a statement; its amount leaves the balance
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+
+  responses:
+    Account:
+      description: The account
+      content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+    Statement:
+      description: The statement
+      content: { application/json: { schema: { $ref: "#/components/schemas/Statement" } } }
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, examples: [bad_request, not_found, conflict, unauthorized] }
+        message: { type: string }
+
+    AccountType: { type: string, enum: [debit, credit_card] }
+
+    Account:
+      type: object
+      required: [id, name, type, balance_cents, closed, closing_day, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/AccountType" }
+        balance_cents: { type: integer, format: int64 }
+        closed: { type: boolean }
+        closing_day: { type: [integer, "null"], minimum: 1, maximum: 31 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    AccountCreate:
+      type: object
+      required: [id, name, type]
+      properties:
+        id: { type: string, format: uuid, description: Generated by the client }
+        name: { type: string, minLength: 1 }
+        type: { $ref: "#/components/schemas/AccountType" }
+        closing_day: { type: [integer, "null"], minimum: 1, maximum: 31 }
+        opening_balance_cents: { type: integer, format: int64, default: 0 }
+
+    AccountUpdate:
+      type: object
+      required: [name, closed]
+      properties:
+        name: { type: string, minLength: 1 }
+        closing_day: { type: [integer, "null"], minimum: 1, maximum: 31 }
+        closed: { type: boolean }
+
+    StatementInput:
+      type: object
+      required: [id, account_id, title, amount_cents, payment_date, use_date]
+      properties:
+        id: { type: string, format: uuid, description: Generated by the client; ignored on PUT }
+        account_id: { type: string, format: uuid }
+        title: { type: string, minLength: 1 }
+        amount_cents: { type: integer, format: int64, description: Negative for expenses }
+        payment_date: { type: string, format: date-time }
+        use_date: { type: string, format: date-time }
+        note: { type: string, default: "" }
+
+    Statement:
+      allOf:
+        - $ref: "#/components/schemas/StatementInput"
+        - type: object
+          required: [note, recurrence_id, transfer_id, created_at, updated_at]
+          properties:
+            recurrence_id: { type: [string, "null"], format: uuid }
+            transfer_id: { type: [string, "null"], format: uuid }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
