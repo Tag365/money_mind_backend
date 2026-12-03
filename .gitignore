@@ -31,8 +31,7 @@ tmp/
 .env
 
 # Project build
-main
-*templ.go
+bin/
 
 # OS X generated file
 .DS_Store
