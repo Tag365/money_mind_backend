@@ -9,10 +9,10 @@ import (
 	"MoneyMindBackend/internal/httpx"
 )
 
-// Store is what the handler needs from storage. In Go the interface is
-// declared by the code that *uses* it, not by the code that implements it.
-// PostgresStore satisfies it automatically (no "implements" keyword), and
-// tests use a map-based fake instead.
+// Store is what the handler needs from storage. Interfaces are satisfied
+// structurally (like TS, unlike Java), so the convention is to declare them
+// at the consumer, small, rather than next to the implementation.
+// PostgresStore satisfies it without mentioning it; tests use a fake.
 type Store interface {
 	List(ctx context.Context) ([]Account, error)
 	Get(ctx context.Context, id uuid.UUID) (Account, error)

@@ -1,144 +1,140 @@
 # Learning Go with this project
 
-This guide has three parts: how to read the code, where each Go idea shows
-up, and a list of exercises that build the rest of the backend (issues #1–#5).
+Written for someone who knows C++, Java and TypeScript (and CI, Docker,
+SQL) and only needs what's specific to Go: syntax, idioms and traps. Three
+parts: what's different, a short tour of the code, and exercises that build
+the rest of the backend (issues #2–#4). Deployment (#5) is left out on
+purpose: nothing about it is specific to Go.
 
-Before you start, take the official [Tour of Go](https://go.dev/tour/) up to
-and including "Methods and interfaces". Keep
-[Go by Example](https://gobyexample.com/) open while you work.
+## Reading list
 
-## 1. Follow one request through the code
+- [A Tour of Go](https://go.dev/tour/): skim it in an hour or two. Run the
+  examples about slices, interfaces and goroutines.
+- [The Go spec](https://go.dev/ref/spec): short and readable. Look things up
+  in it rather than in blog posts.
+- [Effective Go](https://go.dev/doc/effective_go) and
+  [Go Code Review Comments](https://go.dev/wiki/CodeReviewComments): the
+  idioms reviewers expect.
+- [100 Go Mistakes](https://100go.co/): the gotchas, grouped by topic.
 
-Read the files in this order. Follow `POST /v1/accounts`:
+## Coming from C++ / Java / TS
 
-1. **`cmd/api/main.go`** – the program starts here. It loads the config,
-   connects to the database, runs migrations and starts the HTTP server. Note
-   how `run()` returns errors instead of crashing.
-2. **`internal/server/server.go`** – builds the router. Requests pass through
-   the middleware (`Logger` → `Recoverer` → `RequireToken`) and then reach a
-   handler.
-3. **`internal/httpx/middleware.go`** – what each middleware does.
-4. **`internal/account/handler.go`** – `create` decodes the JSON, validates
-   it, calls the store and writes the response.
-5. **`internal/account/account.go`** – the types and `Validate`.
-6. **`internal/account/store.go`** – the SQL. `Create` uses a transaction so
-   the account and its opening balance statement are written together.
-7. **`internal/database/migrations/0001_init.sql`** – the tables.
-8. **`internal/account/handler_test.go`** and **`store_test.go`** – how it's
-   tested, with a fake store and with a real database.
+| You know | In Go |
+|----------|-------|
+| Classes, inheritance | Structs plus methods. Embedding promotes an inner type's methods, but there is no virtual dispatch and no `super`: it's composition (`httpx.statusRecorder`). |
+| `implements` (Java) | Interfaces are satisfied structurally, like TS. Declare small ones where they're used (`account.Store`, `server.Pinger`), not next to the implementation. |
+| Exceptions | Errors are return values: `if err != nil { return fmt.Errorf("context: %w", err) }`. `%w` wraps; `errors.Is` checks for a sentinel value and `errors.As` for a type (`httpx.WriteError`). `panic` is for bugs only. |
+| RAII / `finally` | `defer` runs when the **function** returns, not the block, and evaluates its arguments right away. A `defer` inside a loop is usually a mistake. |
+| Constructors, overloading, default args | None of them. Use `NewX(...)` functions, and make the zero value useful when you can (an empty `bytes.Buffer` works). For optional values, use a pointer (`*int`) or an options struct. |
+| `public`/`private` | An upper-case first letter means exported from the **package**. Everything in one package (one directory) sees everything else. An `internal/` directory can't be imported from outside its parent. |
+| `null` / `undefined` | Every type has a zero value (`0`, `""`, `false`, `nil`). Struct fields are never "missing", so `*T` is how you say "optional" (`Account.ClosingDay`). |
+| Java reference semantics | Structs, like C++, are copied on assignment and when passed. Pointers are explicit but have no arithmetic. Returning `&local` is fine: escape analysis moves it to the heap. |
+| `std::vector`, `ArrayList` | Slices are a (pointer, len, cap) view of an array. `append` may or may not reallocate, so two slices can share or stop sharing memory. Always use the result: `s = append(s, x)`. |
+| Enums | A named type plus constants (`account.Type`). Nothing stops invalid values, so write a `Valid()` method. Use `iota` for numeric ones. |
+| Generics | Supported since Go 1.18, with constraints (`func Map[T, U any](...)`), but methods can't have their own type parameters. Most code doesn't need generics; interfaces usually do the job. |
+| async/await, Promises | Goroutines (`go f()`) are cheap, and blocking calls are fine, so functions aren't split into async and sync. Cancellation and deadlines travel in `context.Context` as the first argument (every store method). Channels and `select` coordinate them (`cmd/api/main.go`). |
+| Threads + locks | `sync.Mutex`, `sync.WaitGroup` and `errgroup` all exist. Always run tests with `-race` (CI does). |
+| Build systems | `go build`, `go test`, `go vet`, `gofmt`. A module is `go.mod`, a package is a directory. Unused imports and unused variables are compile **errors**. |
 
-Then read `internal/statement/` – same layout, now you'll recognise it.
+### Traps worth knowing up front
 
-## 2. Go ideas and where to find them
+1. **A nil pointer inside an interface isn't nil.** If `var p *MyErr = nil; var err error = p`, then `err != nil` is true. Return a literal `nil` for "no error", never a typed nil pointer.
+2. **Maps** are unordered (random iteration order, on purpose) and crash the program on concurrent writes; it's a fatal error, not a race. Protect them with a mutex.
+3. **Value vs pointer receivers.** A method on `T` gets a copy, so changes are lost. If any method needs `*T`, make them all `*T`. Only `*T` satisfies an interface with pointer-receiver methods.
+4. **`for i, v := range s`**: `v` is a copy. Since Go 1.22 each iteration gets new variables, so closures capturing them are safe.
+5. **Strings** are immutable byte sequences, not UTF-16. `len(s)` counts bytes, and `range s` yields runes.
+6. **Shadowing with `:=`**: in `x, err := ...` inside an `if` or a closure, `err` can be a new variable that hides the outer one. `go vet` catches some of these cases.
+7. **JSON** silently ignores unexported fields, and a nil slice encodes as `null` (see `account.PostgresStore.List`).
 
-| Idea | Where |
-|------|-------|
-| Packages, exported (`Upper`) vs unexported (`lower`) names | every file |
-| Structs and JSON struct tags | `account/account.go` |
-| Pointers for optional values (`*int` → JSON `null`) | `Account.ClosingDay` |
-| Named types and constants as enums | `account.Type` |
-| Methods (value and pointer receivers) | `CreateInput.Validate`, `*PostgresStore` |
-| Interfaces, declared where they are used | `account.Store`, `server.Pinger` |
-| Errors as values, wrapping with `%w`, `errors.Is` / `errors.As` | `httpx/json.go`, `store.go` |
-| `defer` for cleanup | `rows.Close()`, `cancel()` |
-| `context.Context` for cancellation and timeouts | every store method |
-| Closures | `database.WithTx`, middleware |
-| Goroutines and channels, `select` | `cmd/api/main.go` |
-| `embed` to ship files inside the binary | `database/migrate.go` |
-| Table-driven tests, subtests, `t.Helper`, `t.Cleanup` | `*_test.go` |
-| `net/http` routing with methods and `{id}` | `Register` functions |
+## Tour of the code
 
-## 3. Running things
+Follow `POST /v1/accounts`:
 
-```bash
-make db-up     # PostgreSQL in Docker
-make run       # the server
-make test      # fast tests, no database
-make itest     # all tests including SQL
-```
+1. `cmd/api/main.go`: wiring, graceful shutdown with `signal.NotifyContext` and a goroutine.
+2. `internal/server/server.go`: standard library `ServeMux` with method and `{id}` patterns, and middleware as `func(http.Handler) http.Handler`.
+3. `internal/account/handler.go` → `account.go` → `store.go`: decode and validate, then the SQL in a transaction (`database.WithTx` takes a closure).
+4. `internal/account/*_test.go`: table-driven tests, `httptest`, and a fake that satisfies the interface.
+5. `internal/database/`: the pgx pool, migrations embedded with `//go:embed`, and `dbtest`, which gives every integration test its own schema.
 
-Useful Go commands:
+`internal/statement/` has the same layout, with the exercises in it.
 
-```bash
-go doc net/http.ServeMux     # documentation in the terminal
-```
+## Go tooling worth knowing
 
 ```bash
-gofmt -w .                   # format everything (your editor should do it on save)
+go test -race -run 'TestStoreUpdate$' -v ./internal/statement
 ```
 
 ```bash
-go test -run TestStoreCreate -v ./internal/statement   # one test, verbose
+go doc net/http.ServeMux
 ```
 
-Use VS Code with the Go extension or GoLand: "go to definition" on any name is
-the fastest way to learn the standard library.
+```bash
+go test -cover ./...
+```
 
-## 4. Exercises
+- `gofmt` isn't optional in Go culture; set your editor (gopls) to format on save.
+- `go vet` comes with Go; [staticcheck](https://staticcheck.dev/) is the usual stricter linter.
+- `go mod tidy` after adding or removing imports; `go.sum` is the lockfile.
+- The `make` targets in the README are shortcuts for these; `make itest` needs `make db-up`.
 
-Do them in order. Each builds on the last. Run `make check` and `make itest`
-after each one, and commit when they pass.
+## Exercises
 
-### Part A – finish statements (issue #2)
+Each one states the requirement, not the steps. Where a test exists, it is
+the spec. Run `make check` and `make itest` before each commit.
 
-1. **Delete a statement.** Implement `PostgresStore.Delete` in
-   `internal/statement/store.go`. The comment above it lists the steps.
-   Remove the `t.Skip` line in `TestStoreDelete` and make it pass.
-2. **Edit and move a statement.** Implement `PostgresStore.Update`, then
-   un-skip `TestStoreUpdate`. The hard part: moving a statement between
-   accounts must fix both balances.
-3. **Handler tests.** In `internal/statement/handler_test.go`, write a
-   `fakeStore` (copy the idea from the account package) and test create,
-   get, update and delete through HTTP.
-4. **Balance as of now.** `balance_cents` includes statements dated in the
-   future. Add `balance_now_cents` to `GET /v1/accounts`: the balance minus
-   the sum of statements with `payment_date > now()`. (Hint: a subquery.)
-5. **Update the OpenAPI file** for anything you changed.
+### A. Statements (issue #2)
 
-### Part B – the rest of the data (issue #3)
+1. **`statement.PostgresStore.Delete`**: un-skip `TestStoreDelete`.
+2. **`statement.PostgresStore.Update`**, including moving a statement between
+   accounts: un-skip `TestStoreUpdate`. Think about lock order: two updates
+   moving statements in opposite directions between the same accounts must
+   not deadlock. Write a test that runs those two updates in parallel
+   goroutines (`sync.WaitGroup` or `errgroup`).
+3. **Handler tests for statements** with a fake `Store`. Then pull the shared
+   test helpers into a package, or don't, and decide whether the duplication
+   bothers you more than the extra coupling would. Go culture tolerates
+   ("a little copying is better than a little dependency").
+4. **`balance_now_cents`** on accounts: the balance minus statements with
+   `payment_date > now()`.
+5. **Pagination** for `GET /v1/statements` (keyset pagination, not OFFSET).
+6. Optional: generate the server interfaces from `api/openapi.yaml` with
+   [oapi-codegen](https://github.com/oapi-codegen/oapi-codegen) and compare it
+   with the hand-written handlers.
 
-Create a new package for each, with the same four files. Add each to
-`internal/server/server.go`. If you need a table change, add a new
-migration file `0002_....sql` – never edit `0001_init.sql` after it ran.
+### B. Remaining endpoints (issue #3)
 
-6. **Settings** – the easiest one: `GET /v1/settings`,
-   `PUT /v1/settings/{key}`. Try `INSERT ... ON CONFLICT (key) DO UPDATE`.
-7. **Tags** – CRUD, with `parent_id`. Decide what deleting a parent does
-   (move children up? refuse?) and write a test for it.
-8. **Tags on statements** – add `tags: [uuid]` to `Statement`, stored in
-   `statement_tags`. Write them in the same transaction as the statement.
-9. **Transfers** – `POST /v1/transfers` creates two statements that point at
-   each other (`transfer_id`), in one transaction. Deleting one deletes both.
-10. **Totals** – `GET /v1/totals?from=...&to=...&tz=Europe/Berlin` grouped by
-    month in the user's time zone. Look up `date_trunc('month', payment_date
-    AT TIME ZONE $1)`. Validate `tz` with `time.LoadLocation`.
-11. **Bulk import** – `POST /v1/statements/bulk` that inserts many statements
-    in one transaction. Importing the same file twice must not duplicate
-    anything (client IDs plus `ON CONFLICT DO NOTHING` get you most of the way).
-12. **CSV export** – `GET /v1/export.csv` using `encoding/csv`, writing rows
-    straight to the `http.ResponseWriter` while reading them from the database.
+Add a package per feature and register it in `server.go`. Schema changes go
+in a new `0002_*.sql`; never edit a migration that has already run.
 
-### Part C – recurring statements (issue #4)
+7. **Settings**: `GET /v1/settings` and `PUT /v1/settings/{key}` (an upsert).
+8. **Tags** with `parent_id`. Choose and test what deleting a parent does.
+9. **Tags on statements** (`statement_tags`), written in the statement's transaction.
+10. **Transfers**: two linked statements in one transaction. Deleting either deletes both.
+11. **Totals by month in the client's time zone** (`?tz=Europe/Berlin`).
+    Validate it with `time.LoadLocation`, and group in SQL with `AT TIME ZONE`.
+12. **Bulk import**: idempotent when the same file is imported twice. Consider
+    `pgx.CopyFrom` or `pgx.Batch` and measure the speed difference.
+13. **CSV export** streamed straight from `rows` to the `http.ResponseWriter`
+    (`encoding/csv`), without building it in memory.
+14. Replace the hand-written scanning with `pgx.CollectRows` and
+    `pgx.RowToStructByName`, or try [sqlc](https://sqlc.dev/), and decide
+    which you'd keep.
 
-13. **Occurrence dates.** Write a pure function
-    `Occurrence(start time.Time, unit string, every, n int) time.Time` with
-    lots of table-driven tests (Jan 31 + 1 month = Feb 28, leap years, ...).
-    The Dart version is `RecurrenceUnit.occurrence` in the app.
-14. **Recurrence endpoints** – create, edit, stop.
-15. **The job.** A goroutine started in `main.go` with a `time.Ticker` that
-    creates due statements. It must be safe to run twice at once (try
-    `SELECT ... FOR UPDATE SKIP LOCKED`) and must catch up after downtime.
-    Stop it cleanly when the server shuts down (pass it `ctx`).
+### C. Recurring statements (issue #4)
 
-### Part D – deploy (issue #5)
+15. **`Occurrence(start, unit, every, n)`** as a pure function with thorough
+    table tests: month-end clamping, leap years, DST changes. Port the logic
+    from `RecurrenceUnit.occurrence` in the app.
+16. **Recurrence endpoints**: create, edit, stop.
+17. **The job**: a goroutine with a `time.Ticker`, started from `main` and
+    stopped through `ctx`, with `main` waiting for it to finish. It must be
+    safe when two server instances run it at once (`FOR UPDATE SKIP LOCKED`)
+    and catch up after downtime.
 
-16. `docker compose up --build` runs the whole thing. Put it on your server
-    behind Tailscale or WireGuard, add HTTPS (e.g. Caddy as a reverse proxy).
-17. Backups: a scheduled `pg_dump`, and actually try restoring one.
+### D. Go extras
 
-## When you're stuck
-
-- Read the error message completely; Go's are usually precise.
-- `go vet ./...` catches many mistakes the compiler doesn't.
-- Add `t.Logf(...)` in a test and run it with `-v`.
-- `make db-shell` and run your SQL by hand first.
+18. Structured JSON logs (`slog.NewJSONHandler`) and a request ID passed
+    through `context.Context` (`context.WithValue` with an unexported key type).
+19. `net/http/pprof` on a separate admin listener; profile the bulk import.
+20. A benchmark (`func BenchmarkX(b *testing.B)`, with `b.Loop()`) and a fuzz
+    test (`func FuzzX(f *testing.F)`) for `Occurrence`.

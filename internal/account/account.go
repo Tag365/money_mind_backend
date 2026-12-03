@@ -18,8 +18,8 @@ import (
 	"MoneyMindBackend/internal/httpx"
 )
 
-// Type is the kind of account. A named string type (instead of a plain
-// string) documents which values are allowed and lets methods hang off it.
+// Type is the kind of account. Go has no enums: the idiom is a named type
+// plus constants. Nothing stops Type("savings") from existing, hence Valid.
 type Type string
 
 const (
@@ -32,7 +32,8 @@ func (t Type) Valid() bool {
 }
 
 // Account as the API returns it. The struct tags (`json:"..."`) set the
-// field names in JSON; Go fields must start upper case to be exported.
+// field names in JSON. Only upper-case (exported) fields are serialized;
+// case is Go's only visibility modifier, and it is per package, not per type.
 type Account struct {
 	ID           uuid.UUID `json:"id"`
 	Name         string    `json:"name"`

@@ -31,8 +31,9 @@ func Logger(logger *slog.Logger) Middleware {
 	}
 }
 
-// statusRecorder remembers the status code a handler wrote. It embeds
-// http.ResponseWriter, so it has all its methods and overrides only one.
+// statusRecorder remembers the status code a handler wrote. Embedding
+// http.ResponseWriter promotes its methods; WriteHeader shadows one. This is
+// composition, not inheritance: there is no virtual dispatch back into it.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int

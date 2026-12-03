@@ -44,9 +44,8 @@ func scanStatement(row rowScanner) (Statement, error) {
 
 // List returns statements newest first, filtered by f.
 func (s *PostgresStore) List(ctx context.Context, f Filter) ([]Statement, error) {
-	// Build the WHERE clause from the filters that are set. Values always go
-	// in args as $1, $2, ... and never into the SQL string itself, which is
-	// what protects against SQL injection.
+	// Dynamic WHERE clause; values go in args as $n placeholders.
+	// `args...` spreads a slice into a variadic parameter.
 	query := `SELECT ` + columns + ` FROM statements WHERE true`
 	var args []any
 	if f.AccountID != uuid.Nil {
@@ -97,9 +96,7 @@ func (s *PostgresStore) Get(ctx context.Context, id uuid.UUID) (Statement, error
 // statement with created == false and changes nothing.
 func (s *PostgresStore) Create(ctx context.Context, in Input) (st Statement, created bool, err error) {
 	err = database.WithTx(ctx, s.pool, func(tx pgx.Tx) error {
-		// 1. Lock the account row. FOR UPDATE makes other transactions that
-		//    want to change this account wait until we commit, so two
-		//    concurrent statements can't both read the old balance.
+		// 1. Lock the account row (FOR UPDATE) so concurrent writes serialize.
 		if err := lockOpenAccount(ctx, tx, in.AccountID); err != nil {
 			return err
 		}
@@ -130,38 +127,22 @@ func (s *PostgresStore) Create(ctx context.Context, in Input) (st Statement, cre
 
 // Update replaces a statement's fields and fixes the balances.
 //
-// EXERCISE (issue #2). Remove the return below and implement it. Steps:
-//
-//  1. Inside database.WithTx, load the stored statement with
-//     SELECT ... WHERE id = $1 FOR UPDATE. If there is none, return ErrNotFound.
-//     (Use the stored row, not the caller's input, for the old amount: that
-//     is what the balance contains.)
-//  2. Lock the new account with lockOpenAccount. If the statement moves to
-//     another account, the old account needs no "open" check, but lock it
-//     too (SELECT ... FOR UPDATE) - always lock in the same order (e.g.
-//     smaller UUID first) to avoid deadlocks.
-//  3. Take the old amount off the old account and add the new amount to the
-//     new account with addToBalance. (Same account? Just add the difference.)
-//  4. UPDATE statements SET ..., updated_at = now() WHERE id = $1 RETURNING columns.
-//
-// TestStoreUpdate in store_test.go checks your work: remove its t.Skip.
+// EXERCISE (issue #2): implement it; TestStoreUpdate (remove its t.Skip) is
+// the spec. Requirements:
+//   - Unknown id: ErrNotFound. Target account closed or missing: ErrAccountClosed.
+//   - The statement may move to another account; both balances must follow.
+//   - Take the old amount from the stored row, not the caller's input.
+//   - Concurrent updates must not lose a balance change, and two updates
+//     moving statements between the same two accounts must not deadlock.
 func (s *PostgresStore) Update(ctx context.Context, id uuid.UUID, in Input) (Statement, error) {
 	return Statement{}, httpx.ErrNotImplemented
 }
 
-// Delete removes a statement and takes its amount back out of the balance.
+// Delete removes a statement and takes its amount out of the balance.
 //
-// EXERCISE (issue #2). Steps:
-//
-//  1. Inside database.WithTx: DELETE FROM statements WHERE id = $1
-//     RETURNING account_id, amount_cents. No row means it is already gone;
-//     return ErrNotFound.
-//  2. addToBalance(ctx, tx, accountID, -amount).
-//
-// Bonus: if the statement is half of a transfer (transfer_id is set), delete
-// the other half too, inside the same transaction.
-//
-// TestStoreDelete in store_test.go checks your work: remove its t.Skip.
+// EXERCISE (issue #2): implement it; TestStoreDelete is the spec. A second
+// delete of the same id returns ErrNotFound and must not touch the balance
+// again. Bonus: deleting one half of a transfer deletes both.
 func (s *PostgresStore) Delete(ctx context.Context, id uuid.UUID) error {
 	return httpx.ErrNotImplemented
 }
